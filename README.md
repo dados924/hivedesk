@@ -1,7 +1,18 @@
-# HiveDesk
+# HiveDesk v2
 
-A coordinator agent that takes every IT request (email, Slack, walk-up, phone, meeting note), triages it L1 to L3, hands it to the right sub-agent or human, and waits for your approval before anything acts. A verifier checks the result before the ticket closes.
-
-Simulated sandbox: mock tools (ServiceNow, NinjaOne, Datto, Meraki, Google Admin, IT Glue, M365 and more), rule-based triage, no real systems touched. Single file, runs in the browser.
+A coordinator agent for IT requests. Requests from email, Slack, walk-ups, phone or any API client are triaged by a real model, assigned to a specialist agent or human, and held at an approval gate. Nothing runs without a human approving.
 
 Live: https://is.gd/hivedesk
+
+## What is real
+- Persistent workspace (Cloudflare KV): tickets, board, memory file, skills file, settings.
+- AI triage and verification: your OpenRouter keys (rotating, cooldown on 429) then Workers AI, then rules. Each ticket shows which answered.
+- REST API and an MCP server at /mcp (create_ticket, list_tickets, get_ticket, add_note). No approve tool by design.
+- Connector vault: credentials encrypted in the browser (AES-256-GCM, PBKDF2), ciphertext only on the server. Approved tickets run read-only HTTPS checks through an SSRF-guarded proxy; the verifier model reads the results.
+
+## What is not
+- No real enterprise tenant was tested. Connectors work with REST APIs and token auth, not web-console logins.
+- Write actions are not executed; approved tickets with no passing checks end as handoff to a human.
+- 3D is Three.js with procedural models, not Blender or Unity.
+
+Deploy: create a KV namespace, put its id in wrangler.toml, `npm i && npx esbuild src/app.js --bundle --minify --format=iife --outfile=public/app.js && npx wrangler deploy`.

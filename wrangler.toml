@@ -1,0 +1,13 @@
+name = "hivedesk"
+main = "src/worker.js"
+compatibility_date = "2025-03-01"
+workers_dev = true
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/mcp"]
+[ai]
+binding = "AI"
+[[kv_namespaces]]
+binding = "HD"
+id = "YOUR_KV_ID"

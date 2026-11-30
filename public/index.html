@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HiveDesk · Coordinator AI swarm</title>
+<meta name="description" content="HiveDesk: a coordinator agent that triages IT requests, delegates to specialist agents and humans, and waits for your approval. Real AI triage, API, MCP and encrypted connectors.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M16 2l12 7v14l-12 7-12-7V9z%27 fill=%27%232de2d0%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head><body>
+<canvas id="gl"></canvas>
+<div id="veil"></div>
+<header class="nav glass"><b class="logo">⬡ HiveDesk</b><nav><a href="#desk">Desk</a><a href="#swarm">Swarm</a><a href="#settings">Settings</a></nav><span class="live" id="liveDot"><i></i><span id="liveTxt">connecting</span></span></header>
+
+<section class="hero" id="top">
+ <div class="heroin rv">
+  <p class="eyebrow">v2 · coordinator swarm for IT</p>
+  <h1>One desk.<br>Every request.<br><span>You approve.</span></h1>
+  <p class="lede">Requests from email, Slack, walk-ups and phone are triaged by a real model, handed to the right agent or human, and held at an approval gate. Nothing runs without you.</p>
+  <div class="row"><a class="btn go" href="#desk">Open the desk</a><a class="btn" href="#settings">Connect your tools</a></div>
+  <p class="scrollhint">scroll ↓</p>
+ </div>
+</section>
+
+<main class="wrap">
+<section id="desk" class="rv">
+ <div class="stats glass"><div><b id="sOpen">0</b><small>Open</small></div><div><b id="sGate">0</b><small>Awaiting you</small></div><div><b id="sDone">0</b><small>Closed</small></div><div><b id="sHand">0</b><small>Handoff</small></div><div><b id="sMsg">0</b><small>Board</small></div></div>
+ <div class="cols">
+  <div>
+   <div class="glass pad"><h3>New request</h3>
+    <div class="tabs" id="chan"></div>
+    <textarea id="txt" placeholder="Describe the problem, or tap an example…"></textarea>
+    <div class="row"><button class="btn go" id="send">Send to coordinator</button><button class="btn" id="burst">Burst 10</button><button class="btn" id="reset">Clear all</button></div>
+    <div class="chips" id="ex"></div>
+    <p class="hint" id="busy"></p>
+   </div>
+   <div class="glass pad"><h3>Queue</h3><div id="queue"></div></div>
+   <div class="glass pad"><h3>Board</h3><div id="board"></div></div>
+  </div>
+  <div>
+   <div class="glass pad"><h3>Agents</h3><div class="agents" id="agents"></div>
+    <div class="row"><button class="btn" id="sleep">Sleep idle agents</button><button class="btn" id="wake">Monitor: wake sleepers</button></div>
+    <p class="hint">Agents are roles the coordinator routes to. Their work is real only where a connector is linked in Settings.</p></div>
+  </div>
+ </div>
+</section>
+
+<section id="swarm" class="rv spacer"><div class="glass pad swarmcard"><h3>The swarm</h3><p>The 3D hive behind this page is live: nodes glow when an agent works, amber when it waits for you, and a pulse flies from the coordinator when a ticket is dispatched. Tap a node.</p><p class="hint" id="nodeinfo">Tap a node for its role.</p></div></section>
+
+<section id="settings" class="rv">
+ <div class="glass pad">
+  <h3>Settings</h3>
+  <div class="tabs" id="stabs"></div>
+  <div id="spanel"></div>
+ </div>
+</section>
+<p class="foot">HiveDesk v2 · Cloudflare Worker + KV + Workers AI · <a href="https://github.com/dados924/hivedesk">source</a></p>
+</main>
+<div id="modal" class="modal" hidden></div>
+<script src="/app.js"></script>
+</body></html>
