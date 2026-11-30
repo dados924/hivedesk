@@ -11,3 +11,11 @@ binding = "AI"
 [[kv_namespaces]]
 binding = "HD"
 id = "YOUR_KV_ID"
+
+[[durable_objects.bindings]]
+name = "WS"
+class_name = "HDWS"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HDWS"]

@@ -16,10 +16,11 @@ const sha = async s => [...new Uint8Array(await crypto.subtle.digest('SHA-256', 
 const now = () => new Date().toISOString();
 
 async function load(env, id) {
-  const raw = await env.HD.get('w:' + id, 'json');
-  return raw || {tickets: [], board: [], tid: 0, bn: 0, memory: DEFAULT_MEMORY, skills: DEFAULT_SKILLS, settings: {}, or: {keys: [], cool: {}, cursor: 0, model: ''}, vault: null, created: now()};
+  let raw = await env.STORE.get('w');
+  if (!raw) raw = await env.HD.get('w:' + id, 'json'); // one-time migration from the old KV store
+  return raw || {tickets: [], board: [], tid: 0, bn: 0, memory: DEFAULT_MEMORY, skills: DEFAULT_SKILLS, settings: {}, or: {keys: [], cool: {}, cursor: 0, model: ''}, vault: null, created: now(), intake: null};
 }
-const save = (env, id, w) => env.HD.put('w:' + id, JSON.stringify(w));
+const save = (env, id, w) => env.STORE.put('w', w);
 function post(w, from, text, tid) { w.bn++; w.board.push({n: w.bn, from, text, tid: tid || null, at: now()}); if (w.board.length > 400) w.board.splice(0, w.board.length - 400); }
 
 // ---------- AI with rotation ----------
@@ -84,7 +85,7 @@ async function newTicket(env, w, text, channel, pre) {
   Object.assign(t, tr);
   post(w, 'coordinator', `Classified ${t.level}. Best fit @${t.agent}. Plan: ${t.plan}. Triage by ${t.by}.`, t.id);
   post(w, t.agent, `Draft ready for T${t.id}: ${t.action}. Waiting for human approval. Nothing executed.`, t.id);
-  w.tickets.push(t);
+  w.tickets.push(t); if (w.tickets.length > 300) w.tickets.splice(0, w.tickets.length - 300);
   return t;
 }
 async function verify(env, w, t, results) {
@@ -141,6 +142,49 @@ function view(w) {
   return {tickets: w.tickets.slice(-60).map(({cbToken, ...r}) => r), board: w.board.slice(-120), agents, memory: w.memory, skills: w.skills, settings: w.settings, vault: w.vault, or: {keys: (w.or.keys || []).map(k => k.slice(0, 8) + '…' + k.slice(-4)), model: w.or.model, cool: w.or.cool}, counts: {tickets: w.tickets.length}};
 }
 
+// ---------- inbound intake (email forwards, Slack, forms) ----------
+const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, '0')).join('');
+async function slackOk(secret, req, raw) {
+  const ts = req.headers.get('x-slack-request-timestamp') || '', sig = req.headers.get('x-slack-signature') || '';
+  if (!ts || Math.abs(Date.now() / 1000 - +ts) > 300) return false;
+  return sig === 'v0=' + await hmac(secret, `v0:${ts}:${raw}`);
+}
+async function intake(req, env, ctx, wid, token) {
+  const w = await load(env, wid);
+  if (!w.intake || w.intake.token.length !== token.length || w.intake.token !== token) return json({error: 'not accepted'}, 403);
+  const raw = await req.text(); const ctype = req.headers.get('content-type') || '';
+  if (raw.length > 100000) return json({error: 'too large'}, 413);
+  const recent = (w.intake.log || []).filter(x => Date.now() - x < 3600e3);
+  if (recent.length >= 60) return json({error: 'rate limit: 60 tickets per hour per workspace'}, 429);
+  let text = '', channel = 'Webhook', reply = null, b = null;
+  const isForm = ctype.includes('application/x-www-form-urlencoded');
+  if (isForm) b = Object.fromEntries(new URLSearchParams(raw)); else { try { b = JSON.parse(raw); } catch (e) { return json({error: 'bad json'}, 400); } }
+  const slackLike = isForm ? !!b.command : (b.type === 'url_verification' || b.type === 'event_callback');
+  if (slackLike) {
+    if (!w.intake.slackSecret) return json({error: 'Slack signing secret not set in HiveDesk intake settings'}, 403);
+    if (!await slackOk(w.intake.slackSecret, req, raw)) return json({error: 'bad slack signature'}, 401);
+    if (b.type === 'url_verification') return json({challenge: b.challenge});
+    if (req.headers.get('x-slack-retry-num')) return json({ok: true});
+    if (isForm) { text = b.text || ''; channel = 'Slack'; reply = {response_type: 'ephemeral', text: 'Sent to HiveDesk. A human approves before anything runs.'}; }
+    else { const ev = b.event || {}; if (ev.bot_id || ev.subtype || !ev.text) return json({ok: true}); text = ev.text; channel = 'Slack'; }
+  } else {
+    const sub = b.subject ? `[${String(b.subject).slice(0, 120)}] ` : '';
+    text = sub + String(b.text || b.body || b.message || '').slice(0, 1500); if (b.from) text += ` (from ${String(b.from).slice(0, 80)})`;
+    channel = /^(Email|Slack|Phone|Walk-up \(logged\)|Meeting note|Webhook)$/.test(b.channel) ? b.channel : (b.subject || b.from ? 'Email' : 'Webhook');
+  }
+  text = text.replace(/<@[A-Z0-9]+>/g, '').trim();
+  if (!text) return json({error: 'no text'}, 400);
+  // Triage is the slow part. Re-read state right before committing so concurrent intakes do not overwrite each other (KV is not transactional; the window is milliseconds, not seconds).
+  const work = async () => {
+    const w2 = await load(env, wid);
+    const tr = await triage(env, w2, text, channel);
+    w2.intake = w2.intake || w.intake; w2.intake.log = ((w2.intake.log || []).filter(x => Date.now() - x < 3600e3)).concat([Date.now()]);
+    const t = await newTicket(env, w2, text, channel, tr); await save(env, wid, w2); return t;
+  };
+  if (reply || b.type === 'event_callback') { ctx.bg(work); return json(reply || {ok: true}); }
+  const t = await work(); return json({ok: true, ticket: t.id, state: t.state, level: t.level, agent: t.agent});
+}
+
 // ---------- MCP ----------
 const MCP_TOOLS = [
  {name: 'create_ticket', description: 'Send an IT request to the HiveDesk coordinator. It is triaged and waits for a human to approve; nothing executes from this call.', inputSchema: {type: 'object', properties: {text: {type: 'string'}, channel: {type: 'string'}}, required: ['text']}},
@@ -166,12 +210,35 @@ async function mcp(env, w, body) {
   return err(-32601, 'method not found');
 }
 
-export default {
-  async fetch(req, env) {
+// All state for one workspace lives in one Durable Object (SQLite storage), so requests for it are serialized and cannot overwrite each other.
+export class HDWS {
+  constructor(state, env) { this.state = state; this.env = env; this.chain = Promise.resolve(); }
+  fetch(req) {
+    const env = {HD: this.env.HD, AI: this.env.AI, ASSETS: this.env.ASSETS, STORE: this.state.storage};
+    const bg = fn => { this.chain = this.chain.then(fn).catch(e => console.log('bg error', String(e))); };
+    const run = this.chain.then(() => handle(req, env, {bg}, req.headers.get('x-wid')));
+    this.chain = run.catch(() => {});
+    return run;
+  }
+}
+async function route(req, env) {
+  const url = new URL(req.url);
+  if (req.method === 'OPTIONS') return json({});
+  if (!(url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return env.ASSETS.fetch(req);
+  if (url.pathname === '/api/health') return json({ok: true, ai: !!env.AI, v: 2});
+  let wid = null;
+  const m1 = url.pathname.match(/^\/api\/(?:in|cb)\/([a-f0-9]{64})\//); if (m1) wid = m1[1];
+  else { const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, ''); if (!/^hd_[a-f0-9]{48}$/.test(tok)) return json({error: 'missing or malformed workspace key'}, 401); wid = await sha(tok); }
+  const stub = env.WS.get(env.WS.idFromName(wid));
+  const r2 = new Request(req); r2.headers.set('x-wid', wid);
+  return stub.fetch(r2);
+}
+export default {fetch: (req, env) => route(req, env)};
+async function handle(req, env, ctx, wid0) {
+  {
     const url = new URL(req.url);
-    if (req.method === 'OPTIONS') return json({});
-    if (!(url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return env.ASSETS.fetch(req);
-    if (url.pathname === '/api/health') return json({ok: true, ai: !!env.AI, v: 2});
+    const inm = url.pathname.match(/^\/api\/in\/([a-f0-9]{64})\/([a-f0-9]{32})$/);
+    if (inm && req.method === 'POST') return intake(req, env, ctx, inm[1], inm[2]);
     const cb = url.pathname.match(/^\/api\/cb\/([a-f0-9]{64})\/(\d+)$/);
     if (cb && req.method === 'POST') {
       const w = await load(env, cb[1]); const t = w.tickets.find(x => x.id === +cb[2]);
@@ -187,7 +254,7 @@ export default {
     }
     const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
     if (!/^hd_[a-f0-9]{48}$/.test(tok)) return json({error: 'missing or malformed workspace key'}, 401);
-    const wid = await sha(tok);
+    const wid = wid0;
     const w = await load(env, wid);
     let dirty = false, res;
     try {
@@ -229,6 +296,8 @@ export default {
       }
       else if (p === '/api/cfg' && m === 'PUT') { if (typeof b.memory === 'string') w.memory = b.memory.slice(0, 20000); if (typeof b.skills === 'string') w.skills = b.skills.slice(0, 30000); if (b.settings && typeof b.settings === 'object') w.settings = b.settings; if (Array.isArray(b.asleep)) w.asleep = b.asleep.filter(a => AGENTS.includes(a)); dirty = true; res = {ok: true}; }
       else if (p === '/api/models' && m === 'PUT') { if (Array.isArray(b.keys)) { w.or.keys = b.keys.map(String).filter(k => /^sk-or-[\w-]{10,}$/.test(k)).slice(0, 10); w.or.cool = {}; w.or.cursor = 0; } if (typeof b.model === 'string') w.or.model = b.model.slice(0, 120); dirty = true; res = {ok: true, keys: w.or.keys.length}; }
+      else if (p === '/api/intake' && m === 'GET') res = {url: w.intake ? `${url.origin}/api/in/${wid}/${w.intake.token}` : null, slackSecretSet: !!(w.intake && w.intake.slackSecret)};
+      else if (p === '/api/intake' && m === 'PUT') { if (!w.intake || b.rotate) w.intake = {token: rnd(16), slackSecret: w.intake?.slackSecret || '', log: []}; if (typeof b.slackSecret === 'string') w.intake.slackSecret = b.slackSecret.slice(0, 80); if (b.disable) w.intake = null; dirty = true; res = {url: w.intake ? `${url.origin}/api/in/${wid}/${w.intake.token}` : null, slackSecretSet: !!(w.intake && w.intake.slackSecret)}; }
       else if (p === '/api/models/free' && m === 'GET') res = {models: await freeModels()};
       else if (p === '/api/models/test' && m === 'POST') { const r = await callAI(env, w, [{role: 'user', content: 'Reply with the single word: ready'}], 20); dirty = true; res = {provider: r.provider, reply: r.text, tried: r.tried}; }
       else if (p === '/api/vault' && m === 'PUT') { if (b.blob && JSON.stringify(b.blob).length < 200000) { w.vault = b.blob; dirty = true; } res = {ok: true}; }
