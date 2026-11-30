@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HiveDesk · Coordinator AI swarm</title>
+<meta name="description" content="A coordinator agent that triages IT requests and delegates them to a swarm of sub-agents and humans, with an approval gate. Simulated sandbox.">
+<style>
+:root{--bg:#04141a;--glass:rgba(10,28,38,.62);--line:rgba(80,200,230,.28);--tx:#e8f6fa;--mut:#8db3be;--mag:#ff3df0;--teal:#2de2d0;--amb:#ffb347;--red:#ff6b6b;--grn:#5cf29a}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--tx);font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif;-webkit-text-size-adjust:100%}
+#topo{position:fixed;inset:0;z-index:0;opacity:.55}
+.wrap{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:14px 14px 40px;padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+.win{background:var(--glass);backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);border:1.5px solid var(--line);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.04);overflow:hidden;margin-bottom:14px}
+.bar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(0,0,0,.25)}
+.dot{width:11px;height:11px;border-radius:50%}.d1{background:#ff5f57}.d2{background:#febc2e}.d3{background:#28c840}
+.bar .t{margin-left:8px;color:var(--mut);font-size:12px;letter-spacing:.04em}
+.live{margin-left:auto;color:var(--teal);font-size:12px;display:flex;align-items:center;gap:6px}.live i{width:8px;height:8px;border-radius:50%;background:var(--teal);box-shadow:0 0 10px var(--teal);animation:p 1.4s infinite}
+@keyframes p{50%{opacity:.3}}
+.pad{padding:16px}
+h1{margin:0;font-size:26px;letter-spacing:-.01em;background:linear-gradient(90deg,var(--mag),var(--teal));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);margin:2px 0 0}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.tab{padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--mut);cursor:pointer;font-size:13px}
+.tab.on{color:#fff;border-color:transparent;background:linear-gradient(90deg,rgba(255,61,240,.35),rgba(45,226,208,.35))}
+textarea,select,input{width:100%;background:rgba(0,0,0,.35);color:var(--tx);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;outline:none}
+textarea:focus,input:focus,select:focus{border-color:var(--teal)}
+textarea{min-height:76px;resize:vertical}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--tx);padding:10px 14px}
+button:active{transform:scale(.97)}
+.go{background:linear-gradient(90deg,var(--mag),var(--teal));color:#021016;font-weight:700;border:0}
+.ok{background:rgba(92,242,154,.18);border-color:var(--grn);color:var(--grn)}.no{background:rgba(255,107,107,.14);border-color:var(--red);color:var(--red)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mut);cursor:pointer;background:rgba(255,255,255,.03)}
+.chip:hover{color:#fff;border-color:var(--teal)}
+.lbl{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--mut);margin:14px 0 6px}
+.board{width:100%}
+.msg{display:grid;grid-template-columns:44px 118px 1fr;gap:8px;padding:9px 12px;border-radius:10px;background:rgba(255,255,255,.035);margin-bottom:6px;align-items:baseline;animation:in .35s}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+.msg .n{color:var(--mut)}.msg .a{font-weight:700}.msg .b{color:#cfe9ef;word-break:break-word}
+.msg .b em{font-style:normal;color:var(--teal)}
+.ag-coordinator{color:var(--mag)}.ag-human{color:var(--amb)}.ag-verifier{color:var(--grn)}.ag-monitor{color:#9aa8ff}
+@media(max-width:560px){.msg{grid-template-columns:34px 1fr}.msg .b{grid-column:1/-1}}
+.q{border:1px solid var(--line);border-radius:12px;padding:11px;margin-bottom:8px;background:rgba(255,255,255,.03)}
+.q h4{margin:0 0 4px;font-size:14px}.q .m{color:var(--mut);font-size:12px}
+.tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;margin-right:4px;border:1px solid var(--line)}
+.L1{color:var(--grn)}.L2{color:var(--amb)}.L3{color:var(--red)}
+.gate{border-color:var(--amb);box-shadow:0 0 0 1px rgba(255,179,71,.25),0 0 24px rgba(255,179,71,.12)}
+.agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.ag{border:1px solid var(--line);border-radius:12px;padding:10px;background:rgba(255,255,255,.03)}
+.ag b{display:block;font-size:13px}.ag small{color:var(--mut)}
+.ag .st{display:inline-block;margin-top:6px;font-size:11px;padding:2px 8px;border-radius:999px}
+.s-idle{background:rgba(141,179,190,.15);color:var(--mut)}.s-sleep{background:rgba(154,168,255,.15);color:#9aa8ff}.s-work{background:rgba(45,226,208,.18);color:var(--teal)}.s-wait{background:rgba(255,179,71,.18);color:var(--amb)}
+svg#graph{width:100%;height:300px;display:block}
+.tools{display:flex;gap:6px;flex-wrap:wrap}.tl{font-size:12px;padding:4px 9px;border-radius:8px;border:1px solid var(--line);color:var(--mut)}.tl.hit{color:#021016;background:var(--teal);border-color:var(--teal);box-shadow:0 0 14px var(--teal)}
+.foot{color:var(--mut);font-size:12px;text-align:center;margin-top:8px}
+.stat{display:flex;gap:10px;flex-wrap:wrap}.stat div{flex:1;min-width:80px;text-align:center;border:1px solid var(--line);border-radius:12px;padding:8px;background:rgba(255,255,255,.03)}.stat b{display:block;font-size:20px}.stat small{color:var(--mut)}
+.empty{color:var(--mut);text-align:center;padding:18px}
+</style></head><body>
+<canvas id="topo"></canvas>
+<div class="wrap">
+ <div class="win"><div class="bar"><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span><span class="t">hivedesk · coordinator</span><span class="live"><i></i>Live</span></div>
+ <div class="pad">
+  <h1>HiveDesk</h1>
+  <p class="sub">One coordinator takes every request, picks the right agent or human, and waits for your approval before anything acts. <b style="color:var(--amb)">Simulated sandbox:</b> mock tools, no real systems touched.</p>
+  <div class="stat" style="margin-top:12px"><div><b id="sOpen">0</b><small>Open</small></div><div><b id="sGate">0</b><small>Awaiting you</small></div><div><b id="sDone">0</b><small>Done</small></div><div><b id="sMsg">0</b><small>Board posts</small></div></div>
+ </div></div>
+
+ <div class="grid">
+  <div>
+   <div class="win"><div class="pad">
+    <div class="lbl" style="margin-top:0">New request · where did it come from?</div>
+    <div class="tabs" id="chan"></div>
+    <textarea id="txt" placeholder="Type a request, or tap an example below…"></textarea>
+    <div class="row"><button class="go" id="send">Send to coordinator</button><button id="burst">Burst: 10 at once</button><button id="reset">Reset</button></div>
+    <div class="lbl">Examples</div><div class="chips" id="ex"></div>
+   </div></div>
+
+   <div class="win"><div class="bar"><span class="t">Queue · tickets</span></div><div class="pad" id="queue"></div></div>
+   <div class="win"><div class="bar"><span class="t">Board · every message in order</span></div><div class="pad"><div class="board" id="board"><div class="empty">Nothing yet. Send a request.</div></div></div></div>
+  </div>
+
+  <div>
+   <div class="win"><div class="bar"><span class="t">Swarm graph</span></div><div class="pad"><svg id="graph" viewBox="0 0 400 300"></svg></div></div>
+   <div class="win"><div class="bar"><span class="t">Agents · members</span></div><div class="pad"><div class="agents" id="agents"></div>
+    <div class="row"><button id="sleep">Put idle agents to sleep</button><button id="wake">Monitor: wake sleepers</button></div></div></div>
+   <div class="win"><div class="bar"><span class="t">Mock toolbox</span></div><div class="pad"><div class="tools" id="tools"></div><p class="foot" style="text-align:left">Lights up when an agent "uses" it. All responses are scripted.</p></div></div>
+  </div>
+ </div>
+ <p class="foot">HiveDesk v0.1 · runs entirely in your browser · nothing is sent anywhere · swarm logic is rule-based, not a live AI model yet</p>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const TOOLS=['ServiceNow','NinjaOne','Datto','Cisco Meraki','Google Admin','IT Glue','Microsoft 365','Entra ID','Asset DB','Camera / Badge','CrowdStrike','Slack'];
+const AGENTS=[
+ {id:'coordinator',role:'Triage + delegate',st:'work'},
+ {id:'l1desk',role:'Level 1 · how-to, resets',st:'idle'},
+ {id:'identity',role:'Level 2 · accounts, MFA',st:'idle'},
+ {id:'endpoint',role:'Level 2 · devices, patching',st:'idle'},
+ {id:'network',role:'Level 2 · Wi-Fi, VPN, Cisco',st:'idle'},
+ {id:'secops',role:'Level 3 · incidents',st:'idle'},
+ {id:'assets',role:'Inventory + orders',st:'idle'},
+ {id:'verifier',role:'Reads diffs, checks result',st:'idle'},
+ {id:'monitor',role:'Prevents stalls',st:'idle'},
+ {id:'human-tech',role:'Human · on-site tech',st:'idle'}
+];
+const RULES=[
+ {k:/clicked a link|acting weird|phish|malware|virus|ransom|suspicious|breach|compromis|hacked|unknown login|stolen/i,lvl:'L3',ag:'secops',tools:['CrowdStrike','Microsoft 365','Entra ID','ServiceNow'],risk:true,
+  plan:'Isolate device, revoke sessions, pull sign-in logs, open incident',act:'Isolate the device and revoke all sessions for the user'},
+ {k:/password|locked|lock out|mfa|2fa|reset|unlock|can.?t (log|sign)|login/i,lvl:'L1',ag:'identity',tools:['Entra ID','Google Admin','ServiceNow'],risk:true,
+  plan:'Verify identity, reset credential, force MFA re-enroll',act:'Reset the password and require MFA re-enrollment'},
+ {k:/vpn|wifi|wi-fi|network|internet|slow|ethernet|switch|router|meraki|cisco/i,lvl:'L2',ag:'network',tools:['Cisco Meraki','NinjaOne','ServiceNow'],risk:false,
+  plan:'Check AP and uplink health, client logs, VPN gateway',act:'Restart the access point serving this user'},
+ {k:/new hire|onboard|offboard|leaving|access to|shared drive|license|permission|add .* to/i,lvl:'L2',ag:'identity',tools:['Google Admin','Microsoft 365','IT Glue','ServiceNow'],risk:true,
+  plan:'Create or change account, assign groups, log in IT Glue',act:'Apply the account and group changes'},
+ {k:/order|buy|headset|second monitor|new monitor|inventory|loaner|asset/i,lvl:'L1',ag:'assets',tools:['Asset DB','ServiceNow'],risk:true,
+  plan:'Check stock, reserve unit, raise purchase request if empty',act:'Reserve the unit and raise the purchase request'},
+ {k:/laptop|screen|keyboard|crash|blue screen|update|patch|install|software|slow computer|printer|monitor|device/i,lvl:'L2',ag:'endpoint',tools:['NinjaOne','Datto','Asset DB','ServiceNow'],risk:true,
+  plan:'Pull device health, queue patch, fall back to loaner swap',act:'Push the pending patch and reboot tonight'},
+ {k:/door|badge|camera|office|desk|in person|walk|shoulder|visit|on.?site|cable|swap/i,lvl:'L2',ag:'human-tech',tools:['Camera / Badge','Asset DB','ServiceNow'],risk:false,human:true,
+  plan:'Human task. Coordinator drafts the work order and brief',act:'Send the work order to the on-site tech'}
+];
+const FALLBACK={lvl:'L1',ag:'l1desk',tools:['IT Glue','ServiceNow'],risk:false,plan:'Find the matching how-to in IT Glue and walk the user through it',act:'Send the step-by-step guide'};
+const CH=['Email','Slack','Walk-up (logged)','Phone','Meeting note'];
+const EX=['I clicked a link in an email and now my laptop is acting weird','I am locked out of my account after changing my phone','VPN keeps dropping when I work from home','New hire Dana starts Monday, needs laptop and M365','Conference room 3 camera is offline','Please order a headset and a second monitor','Someone at the front desk said the printer is jammed again'];
+let S;
+function fresh(){return{n:0,tid:0,tickets:[],board:[],agents:JSON.parse(JSON.stringify(AGENTS)),chan:0,timers:[]}}
+S=fresh();
+let timers=[];
+const later=(f,ms)=>{const t=setTimeout(f,ms);timers.push(t)};
+function ag(id){return S.agents.find(a=>a.id===id)}
+function setSt(id,st){const a=ag(id);if(a){a.st=st}render()}
+function post(from,text){S.n++;S.board.push({n:S.n,from,text});render()}
+function hit(list){document.querySelectorAll('.tl').forEach(e=>e.classList.toggle('hit',list.includes(e.dataset.t)))}
+function lvlOf(t){return t.rule.lvl}
+function intake(text){
+ text=text.trim();if(!text)return;
+ const rule=RULES.find(r=>r.k.test(text))||FALLBACK;
+ const t={id:++S.tid,text,chan:CH[S.chan],rule,state:'triage',lvl:rule.lvl,ag:rule.ag};
+ S.tickets.push(t);
+ post('coordinator',`<em>T${t.id}</em> from ${t.chan}: "${esc(text.slice(0,70))}${text.length>70?'…':''}"`);
+ setSt('coordinator','work');
+ later(()=>{post('coordinator',`Classified <em>${t.lvl}</em>. Best fit <em>@${rule.ag}</em>. Plan: ${rule.plan}.`);
+  if(ag(rule.ag).st==='sleep'){post('monitor',`Waking @${rule.ag} for T${t.id}`)}
+  setSt(rule.ag,'work');t.state='working';hit(rule.tools);render();
+  later(()=>{
+   post(rule.ag,`Checked ${rule.tools.slice(0,2).join(' + ')} for T${t.id}. Draft ready: ${rule.act}.`);
+   if(rule.human){post('coordinator',`T${t.id} needs a person. Drafted brief for @human-tech. Waiting on your approval.`);}
+   t.state='gate';setSt(rule.ag,'wait');render();hit([]);
+  },1300);
+ },900);
+}
+function approve(id,yes){
+ const t=S.tickets.find(x=>x.id===id);if(!t||t.state!=='gate')return;
+ if(!yes){t.state='rejected';post('coordinator',`T${id} rejected by you. Nothing was done. Agent stood down.`);setSt(t.ag,'idle');return}
+ t.state='acting';post('coordinator',`T${id} approved. Releasing @${t.ag} to act.`);setSt(t.ag,'work');hit(t.rule.tools);
+ later(()=>{
+  post(t.ag,t.rule.human?`Work order sent to @human-tech for T${id}. Tracking.`:`Done: ${t.rule.act}. (simulated)`);
+  setSt('verifier','work');
+  later(()=>{
+   post('verifier',`Verification report T${id}: change matches the approved plan. No side effects found.`);
+   post('coordinator',`T${id} closed. Final summary logged to ServiceNow and IT Glue.`);
+   t.state='done';setSt(t.ag,'idle');setSt('verifier','idle');hit([]);render();
+  },1100);
+ },1000);
+}
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function render(){
+ const open=S.tickets.filter(t=>!['done','rejected'].includes(t.state)).length;
+ $('#sOpen').textContent=open;$('#sGate').textContent=S.tickets.filter(t=>t.state==='gate').length;
+ $('#sDone').textContent=S.tickets.filter(t=>t.state==='done').length;$('#sMsg').textContent=S.board.length;
+ $('#chan').innerHTML=CH.map((c,i)=>`<span class="tab ${i===S.chan?'on':''}" data-c="${i}">${c}</span>`).join('');
+ $('#queue').innerHTML=S.tickets.length?S.tickets.slice().reverse().map(t=>`<div class="q ${t.state==='gate'?'gate':''}"><h4>T${t.id} · ${esc(t.text.slice(0,90))}</h4><div class="m"><span class="tag ${t.lvl}">${t.lvl}</span><span class="tag">${t.chan}</span><span class="tag">@${t.ag}</span><span class="tag">${({triage:'triaging',working:'agent working',gate:'needs your approval',acting:'acting',done:'done',rejected:'rejected'})[t.state]}</span></div>${t.state==='gate'?`<div class="m" style="margin-top:6px;color:var(--amb)">Proposed: ${t.rule.act}</div><div class="row"><button class="ok" data-a="${t.id}">Approve</button><button class="no" data-r="${t.id}">Reject</button></div>`:''}</div>`).join(''):'<div class="empty">No tickets yet.</div>';
+ $('#board').innerHTML=S.board.length?S.board.slice().reverse().map(m=>`<div class="msg"><span class="n">#${m.n}</span><span class="a ag-${['coordinator','verifier','monitor'].includes(m.from)?m.from:m.from==='human-tech'?'human':''}">@${m.from}</span><span class="b">${m.text}</span></div>`).join(''):'<div class="empty">Nothing yet. Send a request.</div>';
+ $('#agents').innerHTML=S.agents.map(a=>`<div class="ag"><b>@${a.id}</b><small>${a.role}</small><br><span class="st s-${a.st}">${({idle:'idle',sleep:'asleep',work:'working',wait:'waiting on you'})[a.st]}</span></div>`).join('');
+ drawGraph();
+}
+function drawGraph(){
+ const a=S.agents,cx=200,cy=150,R=110;const others=a.filter(x=>x.id!=='coordinator');
+ let s=`<defs><radialGradient id="g"><stop offset="0" stop-color="#ff3df0"/><stop offset="1" stop-color="#2de2d0"/></radialGradient></defs>`;
+ const pos={};others.forEach((x,i)=>{const th=i/others.length*Math.PI*2-Math.PI/2;pos[x.id]=[cx+Math.cos(th)*R*1.6*.9,cy+Math.sin(th)*R*.95]});
+ others.forEach(x=>{const [px,py]=pos[x.id];const on=x.st==='work'||x.st==='wait';s+=`<line x1="${cx}" y1="${cy}" x2="${px}" y2="${py}" stroke="${on?'#2de2d0':'rgba(80,200,230,.25)'}" stroke-width="${on?2.5:1}" ${on?'stroke-dasharray="5 4"><animate attributeName="stroke-dashoffset" from="18" to="0" dur=".8s" repeatCount="indefinite"/></line>':'/>'}`});
+ others.forEach(x=>{const [px,py]=pos[x.id];const c={idle:'#31606c',sleep:'#6b75d9',work:'#2de2d0',wait:'#ffb347'}[x.st];s+=`<circle cx="${px}" cy="${py}" r="9" fill="${c}" ${x.st==='work'?'filter="drop-shadow(0 0 6px #2de2d0)"':''}/><text x="${px}" y="${py+22}" fill="#8db3be" font-size="9" text-anchor="middle">${x.id}</text>`});
+ s+=`<circle cx="${cx}" cy="${cy}" r="20" fill="url(#g)" filter="drop-shadow(0 0 10px #ff3df0)"/><text x="${cx}" y="${cy+36}" fill="#fff" font-size="10" text-anchor="middle" font-weight="700">coordinator</text>`;
+ $('#graph').innerHTML=s;
+}
+// topo background
+(function(){const c=$('#topo'),x=c.getContext('2d');function d(){c.width=innerWidth;c.height=innerHeight;x.fillStyle='#04141a';x.fillRect(0,0,c.width,c.height);x.lineWidth=1.4;for(let k=0;k<26;k++){x.beginPath();x.strokeStyle=`rgba(45,226,208,${.12+.1*Math.sin(k)})`;for(let i=0;i<=c.width;i+=10){const y=k*c.height/22+Math.sin(i/130+k*.7)*28+Math.cos(i/57+k)*12;i?x.lineTo(i,y):x.moveTo(i,y)}x.stroke()}}d();addEventListener('resize',d)})();
+// events
+document.addEventListener('click',e=>{
+ const t=e.target;
+ if(t.dataset.c!==undefined){S.chan=+t.dataset.c;render()}
+ if(t.dataset.a)approve(+t.dataset.a,true);
+ if(t.dataset.r)approve(+t.dataset.r,false);
+ if(t.classList.contains('chip')){$('#txt').value=t.textContent;$('#txt').focus()}
+});
+$('#send').onclick=()=>{intake($('#txt').value);$('#txt').value=''};
+$('#burst').onclick=()=>{[...EX].sort(()=>Math.random()-.5).slice(0,6).concat(['Cisco switch port flapping in the server closet','Reset password for the CFO please','Order a loaner laptop']).forEach((x,i)=>{S.chan=i%CH.length;later(()=>intake(x),i*350)})};
+$('#reset').onclick=()=>{timers.forEach(clearTimeout);timers=[];S=fresh();hit([]);render()};
+$('#sleep').onclick=()=>{let c=0;S.agents.forEach(a=>{if(a.st==='idle'&&a.id!=='monitor'){a.st='sleep';c++}});post('monitor',`${c} idle agents put to sleep to save cost. Coordinator stays on.`)};
+$('#wake').onclick=()=>{let c=0;S.agents.forEach(a=>{if(a.st==='sleep'){a.st='idle';c++}});post('monitor',`Woke ${c} agents. Checked for stalls: none stuck.`)};
+$('#tools').innerHTML=TOOLS.map(t=>`<span class="tl" data-t="${t}">${t}</span>`).join('');
+$('#ex').innerHTML=EX.map(x=>`<span class="chip">${x}</span>`).join('');
+render();
+</script></body></html>
