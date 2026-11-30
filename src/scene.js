@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 export const ROLES={coordinator:'Coordinator · triages every request and delegates',l1desk:'Level 1 · how-to, simple resets',identity:'Level 2 · accounts, MFA, access',endpoint:'Level 2 · devices, patching',network:'Level 2 · Wi-Fi, VPN, network gear',secops:'Level 3 · incidents and security',assets:'Inventory and orders',verifier:'Reads check results before a ticket closes','monitor':'Prevents stalls, wakes sleepers','human-tech':'Human · on-site technician'};
 const IDS=Object.keys(ROLES);
 function label(text){const c=document.createElement('canvas');c.width=512;c.height=96;const g=c.getContext('2d');g.font='600 40px system-ui';g.textAlign='center';g.fillStyle='#e8f6fa';g.fillText(text,256,58);const t=new THREE.CanvasTexture(c);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,transparent:true,depthWrite:false,opacity:.9}));s.scale.set(3.2,.6,1);return s}
@@ -29,6 +30,10 @@ export function startScene(canvas,opts){
   const lb=label(id);lb.position.set(0,-1.0,0);lb.scale.multiplyScalar(1/(big?1.9:1));mesh.add(lb);
   group.add(mesh);nodes[id]={mesh,m,ring,st:'idle',base:mesh.position.clone(),ph:Math.random()*6};
  });
+ // Blender-made models (public/agent.glb, core.glb)
+ const mixers=[];const ld=new GLTFLoader();
+ function attach(url,pick){ld.load(url,g=>{for(const id of pick){const n=nodes[id];if(!n)continue;const m=g.scene.clone(true);n.glow=[];m.traverse(o=>{if(o.isMesh){o.material=o.material.clone();if(/^Glow/.test(o.material.name))n.glow.push(o.material);if(o.material.name==='Glass'){o.material.transparent=true;o.material.depthWrite=false}}});m.scale.setScalar(id==='coordinator'?.85:.8);n.mesh.add(m);n.mesh.material.visible=false;n.ring.visible=false;n.model=m;const mx=new THREE.AnimationMixer(m);g.animations.forEach(a=>mx.clipAction(a).play());n.mx=mx;mixers.push(mx)}},undefined,e=>console.warn('model load failed',url,e))}
+ attach('/core.glb',['coordinator']);attach('/agent.glb',IDS.slice(1));
  const lines=[];const co=nodes.coordinator.mesh.position;
  IDS.slice(1).forEach(id=>{const g=new THREE.BufferGeometry().setFromPoints([co,nodes[id].mesh.position]);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color:0x2de2d0,transparent:true,opacity:.28}));group.add(l);lines.push(l)});
  // particles field
@@ -41,7 +46,7 @@ export function startScene(canvas,opts){
  // camera keyframes by scroll progress
  const KF=[{p:0,pos:[7,4.5,9],look:[0,0,0]},{p:.28,pos:[0,10,2.5],look:[0,0,0]},{p:.55,pos:[-6,2.2,6],look:[1,0,0]},{p:.8,pos:[5,1.3,-5],look:[0,0,0]},{p:1,pos:[0,3,12],look:[0,-1,0]}];
  let sp=0,tsp=0,px=0,py=0,run=true,on=true;
- function resize(){const w=innerWidth,h=innerHeight;r.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix()}
+ function resize(){const w=innerWidth,h=innerHeight;r.setSize(w,h,false);cam.aspect=w/h;if(w/h>1.2)cam.setViewOffset(w,h,-w*.17,0,w,h);else cam.clearViewOffset();cam.updateProjectionMatrix()}
  addEventListener('resize',resize);resize();
  addEventListener('scroll',()=>{const m=document.documentElement.scrollHeight-innerHeight;tsp=m>0?scrollY/m:0},{passive:true});
  addEventListener('pointermove',e=>{px=(e.clientX/innerWidth-.5);py=(e.clientY/innerHeight-.5)});
@@ -56,7 +61,7 @@ export function startScene(canvas,opts){
   const [pp,ll]=kf(sp);cam.position.copy(pp);if(cam.aspect<1)cam.position.multiplyScalar(1+(1-cam.aspect)*1.3);cam.position.x+=px*1.4*k;cam.position.y+=-py*.8*k;cam.lookAt(ll);
   hp.forEach((p,i)=>{const d=Math.hypot(p[0],p[1]);const h=1+Math.sin(d*.8-t*1.6*k)*.35*k+Math.max(0,Math.sin(t*.7+i))*.0;dummy.position.set(p[0],-2+h*.3,p[1]);dummy.scale.set(1,h,1);dummy.updateMatrix();hex.setMatrixAt(i,dummy.matrix)});hex.instanceMatrix.needsUpdate=true;
   group.rotation.y=t*.06*k+sp*1.5;
-  for(const id of IDS){const n=nodes[id];const c=COLS[n.st]||COLS.idle;n.m.emissive.setHex(c[0]);n.m.emissiveIntensity+=((c[1]*(n.st==='work'?(.8+.4*Math.sin(t*5)):1))-n.m.emissiveIntensity)*.12;n.ring.material.color.setHex(c[0]);n.mesh.rotation.y=t*.5+n.ph;n.ring.rotation.z=t*(n.st==='work'?3:.6);n.mesh.position.y=n.base.y+Math.sin(t*1.2+n.ph)*.12*k}
+  for(const id of IDS){const n=nodes[id];const c=COLS[n.st]||COLS.idle;if(n.glow){const gi=(n.st==='work'?3.5+2*Math.sin(t*5):n.st==='idle'?1.2:n.st==='sleep'?.3:3);n.glow.forEach(gm=>{gm.emissive.setHex(c[0]);gm.emissiveIntensity+=(gi-gm.emissiveIntensity)*.12});if(n.mx)n.mx.timeScale=n.st==='work'?3:n.st==='sleep'?.1:1;if(n.mx)n.mx.update(dt)}n.m.emissive.setHex(c[0]);n.m.emissiveIntensity+=((c[1]*(n.st==='work'?(.8+.4*Math.sin(t*5)):1))-n.m.emissiveIntensity)*.12;n.ring.material.color.setHex(c[0]);n.mesh.rotation.y=n.model?(id==='coordinator'?t*.15:Math.sin(t*.6+n.ph)*.5):t*.5+n.ph;n.ring.rotation.z=t*(n.st==='work'?3:.6);n.mesh.position.y=n.base.y+Math.sin(t*1.2+n.ph)*.12*k}
   for(let i=pulses.length-1;i>=0;i--){const u=pulses[i];u.t+=dt*1.1;const to=nodes[u.to].mesh.position;u.m.position.copy(co).lerp(to,Math.min(1,u.t));u.m.scale.setScalar(1+Math.sin(u.t*10)*.3);if(u.t>=1.1){group.remove(u.m);pulses.splice(i,1)}}
   pts.rotation.y=t*.02;r.render(scene,cam)}
  requestAnimationFrame(frame);

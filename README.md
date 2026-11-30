@@ -14,6 +14,6 @@ Live: https://is.gd/hivedesk
 ## What is not
 - No real enterprise tenant was tested. Connectors work with REST APIs and token auth, not web-console logins.
 - Write actions are not executed; approved tickets with no passing checks end as handoff to a human.
-- 3D is Three.js with procedural models, not Blender or Unity.
+- 3D: models are built in Blender 4.2 (models/make.py, headless) and exported to glTF with animation, rendered in Three.js. Not Unity.
 
 Deploy: create a KV namespace, put its id in wrangler.toml, `npm i && npx esbuild src/app.js --bundle --minify --format=iife --outfile=public/app.js && npx wrangler deploy`.
