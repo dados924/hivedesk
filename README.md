@@ -9,6 +9,7 @@ Live: https://is.gd/hivedesk
 - AI triage and verification: your OpenRouter keys (rotating, cooldown on 429) then Workers AI, then rules. Each ticket shows which answered.
 - REST API and an MCP server at /mcp (create_ticket, list_tickets, get_ticket, add_note). No approve tool by design.
 - Connector vault: credentials encrypted in the browser (AES-256-GCM, PBKDF2), ciphertext only on the server. Approved tickets run read-only HTTPS checks through an SSRF-guarded proxy; the verifier model reads the results.
+- Runbooks: after a human approves, the ticket is POSTed as HMAC-SHA256-signed JSON to a workflow webhook (Rewst, Power Automate, n8n). The workflow reports back to a one-time callback URL; the verifier reads it before closing. Webhook URLs are stored encrypted in the vault.
 
 ## What is not
 - No real enterprise tenant was tested. Connectors work with REST APIs and token auth, not web-console logins.

@@ -116,12 +116,29 @@ async function proxy(w, t, b) {
   } catch (e) { return {status: 0, ok: false, snippet: 'request failed: ' + String(e.message || e).slice(0, 120)}; }
 }
 
+async function hmac(secret, body) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(body)))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function dispatch(w, wid, t, d, origin) {
+  let u; try { u = new URL(d.url); } catch (e) { return {ok: false, status: 0, snippet: 'bad runbook url'}; }
+  if (u.protocol !== 'https:' || blockedHost(u.hostname)) return {ok: false, status: 0, snippet: 'only public https hosts allowed'};
+  t.cbToken = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const body = JSON.stringify({source: 'hivedesk', ticket_id: t.id, text: t.text, level: t.level, agent: t.agent, action: t.action, plan: t.plan, channel: t.channel, approved_at: t.approved, callback: {url: `${origin}/api/cb/${wid}/${t.id}`, header: 'x-hivedesk-token', token: t.cbToken, body: {status: 'success|failed', summary: 'text'}}});
+  const headers = {'content-type': 'application/json', 'user-agent': 'HiveDesk/2'};
+  if (d.secret) headers['x-hivedesk-signature'] = 'sha256=' + await hmac(d.secret, body);
+  try {
+    const r = await fetch(u.toString(), {method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(12000)});
+    return {ok: r.status >= 200 && r.status < 300, status: r.status, snippet: (await r.text()).slice(0, 200)};
+  } catch (e) { return {ok: false, status: 0, snippet: 'dispatch failed: ' + String(e.message || e).slice(0, 100)}; }
+}
+
 // ---------- state view ----------
 function view(w) {
   const agents = {}; AGENTS.forEach(a => agents[a] = 'idle'); agents.coordinator = 'work';
-  for (const t of w.tickets) { if (t.state === 'gate') agents[t.agent] = 'wait'; else if (['working', 'verifying'].includes(t.state)) agents[t.agent] = 'work'; }
+  for (const t of w.tickets) { if (t.state === 'gate') agents[t.agent] = 'wait'; else if (['working', 'verifying', 'dispatched'].includes(t.state)) agents[t.agent] = 'work'; }
   for (const a of (w.asleep || [])) if (agents[a] === 'idle') agents[a] = 'sleep';
-  return {tickets: w.tickets.slice(-60), board: w.board.slice(-120), agents, memory: w.memory, skills: w.skills, settings: w.settings, vault: w.vault, or: {keys: (w.or.keys || []).map(k => k.slice(0, 8) + '…' + k.slice(-4)), model: w.or.model, cool: w.or.cool}, counts: {tickets: w.tickets.length}};
+  return {tickets: w.tickets.slice(-60).map(({cbToken, ...r}) => r), board: w.board.slice(-120), agents, memory: w.memory, skills: w.skills, settings: w.settings, vault: w.vault, or: {keys: (w.or.keys || []).map(k => k.slice(0, 8) + '…' + k.slice(-4)), model: w.or.model, cool: w.or.cool}, counts: {tickets: w.tickets.length}};
 }
 
 // ---------- MCP ----------
@@ -155,6 +172,19 @@ export default {
     if (req.method === 'OPTIONS') return json({});
     if (!(url.pathname.startsWith('/api/') || url.pathname === '/mcp')) return env.ASSETS.fetch(req);
     if (url.pathname === '/api/health') return json({ok: true, ai: !!env.AI, v: 2});
+    const cb = url.pathname.match(/^\/api\/cb\/([a-f0-9]{64})\/(\d+)$/);
+    if (cb && req.method === 'POST') {
+      const w = await load(env, cb[1]); const t = w.tickets.find(x => x.id === +cb[2]);
+      const given = req.headers.get('x-hivedesk-token') || '';
+      if (!t || t.state !== 'dispatched' || !t.cbToken || given.length !== t.cbToken.length || given !== t.cbToken) return json({error: 'not accepted'}, 403);
+      let b = {}; try { b = await req.json(); } catch (e) {}
+      const okc = /^(success|succeeded|ok|completed)$/i.test(String(b.status || ''));
+      delete t.cbToken; t.state = 'verifying';
+      const results = (t.checks || []).concat([{name: 'runbook ' + (t.dispatch?.name || ''), ok: okc, status: okc ? 200 : 500, snippet: String(b.summary || b.status || '').slice(0, 300)}]);
+      const v = await verify(env, w, t, results); t.verdict = v; t.checks = results; t.state = v.verdict === 'pass' ? 'closed' : 'handoff';
+      post(w, 'verifier', `T${t.id} runbook reported ${okc ? 'success' : 'failure'}. ${t.state === 'closed' ? 'Closed' : 'Handed to a human'}. ${v.note} (verifier: ${v.by})`, t.id);
+      await save(env, cb[1], w); return json({ok: true, state: t.state});
+    }
     const tok = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
     if (!/^hd_[a-f0-9]{48}$/.test(tok)) return json({error: 'missing or malformed workspace key'}, 401);
     const wid = await sha(tok);
@@ -183,7 +213,12 @@ export default {
         else if (act === 'diagnostics') {
           if (t.state !== 'working') return json({error: 'ticket is not in working state'}, 409);
           const results = (b.results || []).slice(0, 8).map(r => ({name: String(r.name).slice(0, 60), ok: !!r.ok, status: r.status | 0, snippet: String(r.snippet || '').slice(0, 300)}));
-          if (!results.length) { t.state = 'handoff'; post(w, t.agent, `T${t.id}: approved, but no connector is linked to this agent, so nothing was run. Plan is ready for a human or tool to carry out: ${t.action}.`, t.id); post(w, 'verifier', `T${t.id} not closed: no live evidence. Marked handoff.`, t.id); }
+          if (b.dispatch && b.dispatch.url && !results.some(r => !r.ok)) {
+            const dr = await dispatch(w, wid, t, b.dispatch, url.origin); t.checks = results;
+            t.dispatch = {name: String(b.dispatch.name || 'runbook').slice(0, 60), at: now(), status: dr.status};
+            if (dr.ok) { t.state = 'dispatched'; post(w, t.agent, `T${t.id}: approved action sent to runbook "${t.dispatch.name}" (HTTP ${dr.status}). Waiting for the workflow to report back.`, t.id); }
+            else { t.state = 'handoff'; delete t.cbToken; post(w, 'verifier', `T${t.id}: runbook dispatch failed (${dr.status || 'no response'}: ${dr.snippet}). Handed to a human.`, t.id); }
+          } else if (!results.length) { t.state = 'handoff'; post(w, t.agent, `T${t.id}: approved, but no connector is linked to this agent, so nothing was run. Plan is ready for a human or tool to carry out: ${t.action}.`, t.id); post(w, 'verifier', `T${t.id} not closed: no live evidence. Marked handoff.`, t.id); }
           else {
             t.state = 'verifying'; const v = await verify(env, w, t, results); t.checks = results; t.verdict = v;
             t.state = v.verdict === 'pass' ? 'closed' : 'handoff';
