@@ -22,3 +22,7 @@ Live: https://is.gd/hivedesk
 - 3D: models are built in Blender 4.2 (models/make.py and make2.py, headless) and exported to glTF with animation, rendered in Three.js with filmic tone mapping and bloom. Not Unity or Unreal; those engines do not run this page.
 
 Deploy: create a KV namespace, put its id in wrangler.toml, `npm i && npx esbuild src/app.js --bundle --minify --format=iife --outfile=public/app.js && npx wrangler deploy`.
+
+## License
+
+Licensed under the Apache License 2.0. See [LICENSE](LICENSE).
